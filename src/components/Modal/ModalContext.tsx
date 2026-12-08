@@ -1,28 +1,106 @@
-import React, { useState, useCallback, createContext } from 'react';
+import React, { useState, useCallback, useEffect, createContext } from 'react';
 import ReactDOM from 'react-dom';
 
+export interface IModalControls {
+  onConfirm: (data?: any) => void;
+  onClose: (data?: any) => void;
+}
+
+export interface IModalResult<T = any> {
+  isConfirm: boolean;
+  data: T | undefined;
+}
+
 export interface IOpenModalProps {
-  Modal?: () => React.ReactNode;
+  /** Your own modal component. It receives `onConfirm` and `onClose`. */
+  Modal?: React.ComponentType<IModalControls>;
   header?: React.ReactNode;
-  body: React.ReactNode;
+  body?: React.ReactNode;
+  /** Close when the overlay is clicked. Default: `false`. */
   overlayClose?: boolean;
+  /** Close when the Escape key is pressed. Default: `false`. */
+  escClose?: boolean;
   closeButton?: boolean;
-  overlayStyle?: {
-    [x: string]: any;
-  };
+  overlayStyle?: React.CSSProperties;
+  /** Label of the confirm button in the default modal. Default: `확인`. */
+  confirmText?: React.ReactNode;
+  /** Label of the cancel button in the default modal. Default: `취소`. */
+  cancelText?: React.ReactNode;
   onOk?: () => void;
   onCancel?: () => void;
 }
 
-type TModalState = IOpenModalProps & {
-  id: string;
-  onClose: (data?: any) => void;
-  onConfirm: (data?: any) => void;
-};
+export interface IModalContextValue {
+  openModal: (props: IOpenModalProps) => Promise<IModalResult>;
+}
 
-export const ModalContext = createContext({
-  openModal: (props: IOpenModalProps) => {},
+type TModalState = IOpenModalProps & IModalControls & { id: string };
+
+export const ModalContext = createContext<IModalContextValue>({
+  openModal: () =>
+    Promise.reject(new Error('watery-ui: wrap your app in <ModalProvider>.')),
 });
+
+let modalSeq = 0;
+
+const styles: { [key: string]: React.CSSProperties } = {
+  overlay: {
+    position: 'fixed',
+    inset: 0,
+    display: 'grid',
+    placeItems: 'center',
+    zIndex: 1001,
+    backgroundColor: 'rgba(255, 255, 255, 0.75)',
+  },
+  box: {
+    position: 'relative',
+    minWidth: '280px',
+    maxWidth: 'calc(100vw - 32px)',
+    background: '#fff',
+    borderRadius: '8px',
+    border: '1px solid #6b7280',
+    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06)',
+  },
+  closeButton: {
+    position: 'absolute',
+    top: '4px',
+    right: '4px',
+    padding: '8px',
+    border: 0,
+    borderRadius: '9999px',
+    background: 'transparent',
+    cursor: 'pointer',
+  },
+  header: {
+    display: 'grid',
+    placeItems: 'center',
+    minHeight: '64px',
+    padding: '0 64px',
+    borderBottom: '1px solid #6b7280',
+  },
+  title: { margin: 0, color: '#374151', fontSize: '1.25rem', fontWeight: 500 },
+  body: { padding: '32px 64px', fontSize: '1.125rem' },
+  footer: { display: 'flex', gap: '4px', padding: '8px' },
+  confirm: {
+    flexGrow: 1,
+    padding: '8px',
+    border: 0,
+    borderRadius: '6px',
+    background: '#374151',
+    color: '#fff',
+    fontSize: '1.125rem',
+    cursor: 'pointer',
+  },
+  cancel: {
+    flexGrow: 1,
+    padding: '8px',
+    border: 0,
+    borderRadius: '6px',
+    background: 'transparent',
+    color: '#374151',
+    cursor: 'pointer',
+  },
+};
 
 export function ModalProvider({ children }: { children: React.ReactNode }) {
   const [modals, setModals] = useState<TModalState[]>([]);
@@ -32,184 +110,148 @@ export function ModalProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openModal = useCallback(
-    ({
-      Modal,
-      header,
-      body,
-      overlayClose = false,
-      closeButton = false,
-      overlayStyle,
-      onOk,
-      onCancel,
-    }: IOpenModalProps) => {
+    (props: IOpenModalProps): Promise<IModalResult> => {
       return new Promise((resolve) => {
-        const id = String(Date.now());
+        const id = `watery-ui-modal-${++modalSeq}`;
+        let settled = false;
 
-        const onClose = (data = undefined) => {
-          onCancel && onCancel();
+        const settle = (isConfirm: boolean, data: any) => {
+          if (settled) return;
+          settled = true;
+          if (isConfirm) props.onOk?.();
+          else props.onCancel?.();
           closeModal(id);
-          resolve({
-            isConfirm: false,
-            data,
-          });
+          resolve({ isConfirm, data });
         };
 
-        const onConfirm = (data = undefined) => {
-          onOk && onOk();
-          closeModal(id);
-          resolve({
-            isConfirm: true,
-            data,
-          });
+        const modal: TModalState = {
+          overlayClose: false,
+          escClose: false,
+          closeButton: false,
+          ...props,
+          id,
+          onConfirm: (data) => settle(true, data),
+          onClose: (data) => settle(false, data),
         };
 
-        setModals((prevState) => {
-          return [
-            ...prevState,
-            {
-              id,
-              Modal,
-              header,
-              body,
-              overlayClose,
-              closeButton,
-              overlayStyle,
-              onOk,
-              onConfirm,
-              onClose,
-              onCancel,
-            },
-          ];
-        });
+        setModals((prevState) => [...prevState, modal]);
       });
     },
     [closeModal],
   );
 
-  const handleBackdropClick = (
-    e: React.MouseEvent<HTMLDivElement>,
-    onClose: () => void,
-  ) => {
-    if (e.target !== e.currentTarget) {
-      return;
-    }
-
-    onClose();
-  };
+  // Escape closes only the top-most modal.
+  const topModal = modals[modals.length - 1];
+  useEffect(() => {
+    if (!topModal || !topModal.escClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') topModal.onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [topModal]);
 
   return (
     <ModalContext.Provider value={{ openModal }}>
-      {modals.map(
-        ({
-          id,
-          Modal,
-          header,
-          body,
-          overlayClose,
-          closeButton,
-          overlayStyle,
-          onConfirm,
-          onClose,
-          onCancel,
-        }) => {
-          const isUseFooter: boolean =
-            !!onConfirm || !!closeButton || !!onCancel;
-
-          return (
-            <ModalPortal key={id}>
-              <div
-                className="watery-ui-modal-wrapper"
-                style={{
-                  position: 'fixed',
-                  width: '100vw',
-                  height: '100vh',
-                  top: 0,
-                  left: 0,
-                  display: 'grid',
-                  placeItems: 'center',
-                  zIndex: 1001,
-                  backgroundColor: 'rgba(255, 255, 255, 0.75)',
-                  ...overlayStyle,
-                }}
-                {...(overlayClose
-                  ? { onClick: (e) => handleBackdropClick(e, onClose) }
-                  : {})}
-              >
-                {Modal ? (
-                  React.cloneElement((<Modal />) as React.ReactElement, {
-                    onConfirm,
-                    onClose,
-                  })
-                ) : (
-                  <div className="bg-white rounded-lg border border-gray-500 shadow relative">
-                    {closeButton && (
-                      <button
-                        className="absolute top-1 right-1 rounded-full p-2 hover:bg-gray-100 active:bg-gray-200"
-                        onClick={() => onClose()}
-                      >
-                        X
-                      </button>
-                    )}
-
-                    {header && (
-                      <div className="px-16 h-16 grid items-center justify-center border-b border-gray-500">
-                        <h2 className="text-gray-700 text-xl font-medium">
-                          {header}
-                        </h2>
-                      </div>
-                    )}
-
-                    <div className="px-16 py-8 text-lg">
-                      {typeof body === 'string'
-                        ? body
-                        : React.cloneElement(body as React.ReactElement, {
-                            onConfirm,
-                            onClose,
-                          })}
-                    </div>
-
-                    {isUseFooter && (
-                      <div className="p-2 w-full flex justify-center gap-x-1">
-                        {onConfirm && (
-                          <button
-                            className="grow rounded-md text-lg bg-gray-700 text-white hover:bg-gray-800 active:bg-gray-900"
-                            onClick={() => onConfirm()}
-                          >
-                            확인
-                          </button>
-                        )}
-                        {(closeButton || onCancel) && (
-                          <button
-                            className="grow rounded-md text-gray-700 hover:bg-gray-100 active:bg-gray-200"
-                            onClick={() => onClose()}
-                          >
-                            취소
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </ModalPortal>
-          );
-        },
-      )}
+      {modals.map((modal) => (
+        <ModalPortal key={modal.id}>
+          <ModalView {...modal} />
+        </ModalPortal>
+      ))}
       {children}
     </ModalContext.Provider>
   );
 }
 
-function ModalPortal({ children }: { children: React.ReactNode }) {
-  if (!document.getElementById('modal-root')) {
-    document.body.insertAdjacentHTML(
-      'afterbegin',
-      '<div id="modal-root"></div>',
-    );
-  }
+function ModalView({
+  id,
+  Modal,
+  header,
+  body,
+  overlayClose,
+  closeButton,
+  overlayStyle,
+  confirmText = '확인',
+  cancelText = '취소',
+  onCancel,
+  onConfirm,
+  onClose,
+}: TModalState) {
+  const titleId = `${id}-title`;
 
-  return ReactDOM.createPortal(
-    children,
-    document.getElementById('modal-root') as HTMLDivElement,
+  const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (overlayClose && e.target === e.currentTarget) onClose();
+  };
+
+  return (
+    <div
+      className="watery-ui-modal-wrapper"
+      style={{ ...styles.overlay, ...overlayStyle }}
+      onClick={handleBackdropClick}
+    >
+      {Modal ? (
+        <Modal onConfirm={onConfirm} onClose={onClose} />
+      ) : (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={header ? titleId : undefined}
+          className="watery-ui-modal"
+          style={styles.box}
+        >
+          {closeButton && (
+            <button
+              type="button"
+              aria-label="Close"
+              style={styles.closeButton}
+              onClick={() => onClose()}
+            >
+              X
+            </button>
+          )}
+
+          {header && (
+            <div style={styles.header}>
+              <h2 id={titleId} style={styles.title}>
+                {header}
+              </h2>
+            </div>
+          )}
+
+          <div style={styles.body}>
+            {React.isValidElement(body)
+              ? React.cloneElement(body as React.ReactElement<any>, { onConfirm, onClose })
+              : body}
+          </div>
+
+          <div style={styles.footer}>
+            <button type="button" style={styles.confirm} onClick={() => onConfirm()}>
+              {confirmText}
+            </button>
+            {(closeButton || onCancel) && (
+              <button type="button" style={styles.cancel} onClick={() => onClose()}>
+                {cancelText}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
+}
+
+function ModalPortal({ children }: { children: React.ReactNode }) {
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    let root = document.getElementById('modal-root');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'modal-root';
+      document.body.insertBefore(root, document.body.firstChild);
+    }
+    setContainer(root);
+  }, []);
+
+  return container ? ReactDOM.createPortal(children, container) : null;
 }

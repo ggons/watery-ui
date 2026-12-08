@@ -1,16 +1,21 @@
 import React from 'react';
 
-const modalStyle = {
+const modalStyle: React.CSSProperties = {
+  background: '#fff',
   borderRadius: '10px',
   border: '1px solid #ccc',
 };
 
 interface IModalProps {
   children: React.ReactNode;
-  onConfirm: (data?: any) => void;
-  onClose: (data?: any) => void;
+  style?: React.CSSProperties;
+  className?: string;
 }
 
-export default function Modal({ children, onConfirm, onClose }: IModalProps) {
-  return <div style={modalStyle}>{children}</div>;
+export default function Modal({ children, style, className }: IModalProps) {
+  return (
+    <div role="dialog" aria-modal="true" className={className} style={{ ...modalStyle, ...style }}>
+      {children}
+    </div>
+  );
 }

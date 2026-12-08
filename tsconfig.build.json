@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "noEmit": false,
+    "isolatedModules": false,
+    "outDir": "./dist/types",
+    "target": "es2017",
+    "lib": [
+      "dom",
+      "es2017"
+    ]
+  },
+  "include": [
+    "./src/components/**/*.ts",
+    "./src/components/**/*.tsx"
+  ],
+  "exclude": [
+    "**/*.test.tsx",
+    "**/*.test.ts"
+  ]
+}

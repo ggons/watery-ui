@@ -1,10 +1,6 @@
-import React from 'react';
-import { ModalContext, IOpenModalProps } from './ModalContext';
-
-interface IModalContextValue {
-  openModal: (props: IOpenModalProps) => void;
-}
+import { useContext } from 'react';
+import { ModalContext, IModalContextValue } from './ModalContext';
 
 export default function useModal(): IModalContextValue {
-  return React.useContext(ModalContext);
+  return useContext(ModalContext);
 }
